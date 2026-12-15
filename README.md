@@ -10,6 +10,7 @@ Réglages par défaut pensés pour une **Tesla P4 (8 Go, Pascal)** avec 24 Go de
 - GPU NVIDIA partagé avec l'hôte et les autres LXC (pas de passthrough PCIe)
 - modèle **Qwen4-35B-A3B Compact**, contexte de 32k
 - moteur CUDA 12 choisi automatiquement par Strata pour les cartes Pascal (support **expérimental**)
+- modèle déchargé après 15 minutes sans requête, pour libérer la VRAM et la RAM
 - service systemd `strata` lancé sous un utilisateur dédié, sans droits root
 - API compatible OpenAI et Anthropic sur le port 8080, protégée par une clé
 
@@ -89,7 +90,37 @@ Pour vérifier ce qu'un autre modèle demanderait, sans rien télécharger :
 strata launch --plan --family qwen4-35b-a3b --model ud-iq4_xs --context 32k --vision off
 ```
 
-Pour libérer la VRAM et la RAM : `systemctl stop strata`.
+### Déchargement automatique
+
+Après 15 minutes sans requête, le modèle quitte la VRAM et la RAM. La requête suivante le recharge, ce qui prend
+environ 20 secondes sur une P4. Pour changer ce délai, modifier la valeur (en secondes) dans `strata.env` :
+
+```
+EXTRA_ARGS=--set idle-unload=900
+```
+
+Laisser `EXTRA_ARGS=` vide pour garder le modèle chargé en permanence. Pour tout libérer immédiatement :
+`systemctl stop strata`.
+
+## Mesures sur une Tesla P4
+
+Relevées le 15 décembre 2026 dans le moniteur de Strata : processeur 4 cœurs / 8 threads, PCIe Gen3 x16, Qwen4-35B-A3B
+Compact, contexte de 32k, moteur 0.1.79. Ce sont quelques requêtes courtes, pas un banc d'essai complet.
+
+| Mesure | Valeur |
+|---|---|
+| Génération | 19,1 à 20,3 tokens/s |
+| Lecture du prompt (24 à 169 tokens) | 38 à 93 tokens/s |
+| Experts trouvés en VRAM | 87 à 92 % |
+| VRAM occupée | 7,5 Go sur 8 |
+| Premier chargement du modèle | 21 s |
+| Carte au repos, modèle chargé | 25 W, 74 °C |
+
+La P4 n'a pas de ventilateur. Pendant une longue réponse, comparer sa température au seuil « Slowdown » :
+
+```bash
+nvidia-smi -q -d TEMPERATURE,PERFORMANCE
+```
 
 ## Mise à jour
 
@@ -101,12 +132,12 @@ Strata publie souvent de nouvelles versions : fais un snapshot du conteneur avan
 
 ## Limites
 
-- **Pas encore testé sur un vrai Proxmox ni sur une vraie P4.** L'installation a été simulée avec une P4 factice :
-  la détection de la carte, le choix et le démarrage à vide du moteur CUDA 12, la configuration et l'arrêt du service
-  fonctionnent. Le téléchargement du modèle et la génération de texte n'ont pas pu être testés.
+- **Validé sur une seule machine** (Proxmox VE et Tesla P4) : création du LXC, téléchargement, chargement et génération
+  de texte. La mise à jour n'a été testée qu'en simulation, et la stabilité dans la durée reste à confirmer.
 - **Pascal est expérimental dans Strata.** Un [plantage intermittent](https://github.com/Niko1221/Strata/issues/8210)
   est signalé sur GTX 1080 Ti avec ce modèle.
-- **GPU partagé :** Strata occupe presque toute la VRAM. Un transcodage Jellyfin simultané peut échouer ou ralentir.
+- **GPU partagé :** modèle chargé, Strata occupe presque toute la VRAM. Un transcodage Jellyfin simultané peut échouer
+  ou ralentir (non testé). Le déchargement automatique limite le problème sans le supprimer.
 - **Réseau :** l'API est en HTTP simple. Ne l'expose pas sur Internet : reste sur un VLAN interne ou passe par un VPN.
 - **Pourquoi Ubuntu et pas Debian :** le dépôt NVIDIA pour Debian fournit un paquet `nvidia-smi` vide, or Strata s'en
   sert pour reconnaître la carte.

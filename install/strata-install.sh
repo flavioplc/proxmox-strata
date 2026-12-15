@@ -85,7 +85,9 @@ PORT=8080
 DATA_DIR=/opt/strata/models
 API_KEY=${STRATA_API_KEY}
 # More "strata launch" options, separated by spaces (see: strata launch --help)
-EXTRA_ARGS=
+# idle-unload: seconds without requests before the model leaves the GPU and the
+# RAM; the next request loads it again. Remove it to keep the model loaded.
+EXTRA_ARGS=--set idle-unload=900
 EOS
 chown root:strata /etc/strata/strata.env
 chmod 640 /etc/strata/strata.env
