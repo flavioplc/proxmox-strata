@@ -70,6 +70,24 @@ function update_script() {
     msg_error "The update failed (code ${rc}); the previous version is kept."
   fi
 
+  # Since the "one engine" change (Strata 0.2.32), a Qwen4 build installed for the
+  # old second engine has to be converted once, or it no longer starts ("needs a
+  # newer engine"). Nothing is downloaded; a build already converted is skipped.
+  if ((rc == 0)); then
+    local cfg name
+    for cfg in /opt/strata/.local/share/strata/install/strata-qwen4-35b-a3b-*.json; do
+      [[ -f "$cfg" ]] || continue
+      name=$(basename "$cfg" .json)
+      name=${name#strata-}
+      msg_info "Checking ${name} (Patience)"
+      if $STD /usr/local/bin/strata models move-to-main "$name"; then
+        msg_ok "Checked ${name}"
+      else
+        msg_warn "Could not convert ${name}: run 'strata models move-to-main ${name}' to see why"
+      fi
+    done
+  fi
+
   msg_info "Starting Service"
   systemctl start strata
   msg_ok "Started Service"
@@ -134,7 +152,7 @@ function ask_strata_settings() {
     declare -F reclaim_tty >/dev/null && reclaim_tty
     echo
     if [[ -z "$var_strata_model" ]]; then
-      read -r -p "Qwen4-35B-A3B build [compact]: " var_strata_model </dev/tty || true
+      read -r -p "Qwen4-35B-A3B build, compact or balanced [compact]: " var_strata_model </dev/tty || true
     fi
     if [[ -z "$var_strata_context" ]]; then
       read -r -p "Context size (32k, 64k, 128k) [32k]: " var_strata_context </dev/tty || true

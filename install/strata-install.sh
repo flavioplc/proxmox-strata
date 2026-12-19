@@ -88,6 +88,13 @@ API_KEY=${STRATA_API_KEY}
 # idle-unload: seconds without requests before the model leaves the GPU and the
 # RAM; the next request loads it again. Remove it to keep the model loaded.
 EXTRA_ARGS=--set idle-unload=900
+# RAM caps of the engine, in MiB. Left empty, they are worked out at each start
+# from the container's RAM: STRATA_MEMORY_LIMIT_MIB = all of it, and
+# STRATA_Q4S_PCIE_TIER_MIB (experts locked in RAM for the GPU) = a third of it,
+# 4096 to 16384. Without these caps the engine can count the host's free RAM
+# and get killed for lack of memory. Larger tier = faster, closer to the limit.
+STRATA_MEMORY_LIMIT_MIB=
+STRATA_Q4S_PCIE_TIER_MIB=
 EOS
 chown root:strata /etc/strata/strata.env
 chmod 640 /etc/strata/strata.env
@@ -124,6 +131,21 @@ if ! "$STRATA" components engine --output json | grep -q '"usable": *true'; then
   "$STRATA" components engine
   exit 3
 fi
+
+# Inside the container /proc/meminfo shows the container's limit (lxcfs), while
+# the engine may read the host's free RAM: give it explicit caps.
+mem_mib=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+if [[ -z "${STRATA_MEMORY_LIMIT_MIB:-}" ]]; then
+  STRATA_MEMORY_LIMIT_MIB=$mem_mib
+fi
+if [[ -z "${STRATA_Q4S_PCIE_TIER_MIB:-}" ]]; then
+  tier=$((mem_mib / 3 / 1024 * 1024))
+  ((tier < 4096)) && tier=4096
+  ((tier > 16384)) && tier=16384
+  STRATA_Q4S_PCIE_TIER_MIB=$tier
+fi
+export STRATA_MEMORY_LIMIT_MIB STRATA_Q4S_PCIE_TIER_MIB
+echo "RAM caps: ${STRATA_MEMORY_LIMIT_MIB} MiB in all, ${STRATA_Q4S_PCIE_TIER_MIB} MiB locked for the GPU"
 
 read -ra extra_args <<<"${EXTRA_ARGS:-}"
 echo "Starting ${FAMILY}/${MODEL} with a ${CONTEXT} context"
